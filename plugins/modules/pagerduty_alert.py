@@ -92,7 +92,8 @@ options:
         version) is used when generating phone calls, SMS messages and alert emails. It also appears on the incidents tables
         in the PagerDuty UI. The maximum length is 1024 characters.
       - For O(state=acknowledged) or O(state=resolved) - Text that appears in the incident's log associated with this event.
-    default: Created via Ansible
+      - The default value is V(Created via Ansible). This default is deprecated and will change to V(Created by Ansible) in
+        community.general 16.0.0.
   incident_class:
     type: str
     description:
@@ -313,7 +314,7 @@ def main():
             client_url=dict(),
             component=dict(),
             custom_details=dict(type="dict"),
-            desc=dict(default="Created via Ansible"),
+            desc=dict(),
             incident_class=dict(),
             incident_key=dict(no_log=False),
             link_url=dict(),
@@ -340,6 +341,18 @@ def main():
     client_url = module.params["client_url"]
     desc = module.params["desc"]
     incident_key = module.params["incident_key"]
+
+    if desc is None:
+        desc = "Created via Ansible"
+        # API v2 only sends the description when triggering an incident
+        if module.params["api_version"] == "v1" or state == "triggered":
+            module.deprecate(
+                "The default value 'Created via Ansible' of the option 'desc' is deprecated and will change to "
+                "'Created by Ansible' in community.general 16.0.0. Set 'desc' explicitly to avoid this warning.",
+                version="16.0.0",
+                collection_name="community.general",
+            )
+
     payload = {
         "summary": desc,
         "source": module.params["source"],

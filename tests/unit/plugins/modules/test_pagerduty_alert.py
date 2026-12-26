@@ -9,10 +9,12 @@ import unittest
 from unittest.mock import patch
 
 import pytest
+from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.community.internal_test_tools.tests.unit.plugins.modules.utils import (
     AnsibleExitJson,
     AnsibleFailJson,
     ModuleTestCase,
+    exit_json,
     set_module_args,
 )
 
@@ -177,3 +179,64 @@ class TestPagerDutyAlertModule(ModuleTestCase):
             assert data["routing_key"] == "test"
             assert data["event_action"] == "acknowledge"
             assert data["dedup_key"] == "incident_test_id"
+
+
+V1_ARGS = {"api_version": "v1", "integration_key": "test", "service_id": "service", "api_key": "key"}
+V2_ARGS = {"api_version": "v2", "integration_key": "test", "source": "My Ansible Script"}
+
+
+@pytest.fixture
+def deprecate_mock(mocker):
+    mocker.patch.object(AnsibleModule, "exit_json", exit_json)
+    return mocker.patch.object(AnsibleModule, "deprecate")
+
+
+@pytest.fixture
+def fetch_url_mock(mocker):
+    mocker.patch.object(pagerduty_alert, "check", return_value=("No corresponding incident", True))
+    return mocker.patch.object(pagerduty_alert, "fetch_url")
+
+
+def run_module(args):
+    with set_module_args(args):
+        with pytest.raises(AnsibleExitJson):
+            pagerduty_alert.main()
+
+
+@pytest.mark.parametrize("state", ["triggered", "acknowledged", "resolved"])
+def test_default_desc_is_deprecated_with_v1(deprecate_mock, fetch_url_mock, state):
+    fetch_url_mock.return_value = (Response(), {"status": 200})
+
+    run_module({**V1_ARGS, "state": state, "incident_key": "incident_test_id"})
+
+    data = json.loads(fetch_url_mock.call_args.kwargs["data"])
+    assert data["description"] == "Created via Ansible"
+    deprecate_mock.assert_called_once()
+
+
+def test_default_desc_is_deprecated_when_triggering_with_v2(deprecate_mock, fetch_url_mock):
+    fetch_url_mock.return_value = (Response(), {"status": 202})
+
+    run_module({**V2_ARGS, "state": "triggered"})
+
+    data = json.loads(fetch_url_mock.call_args.kwargs["data"])
+    assert data["payload"]["summary"] == "Created via Ansible"
+    deprecate_mock.assert_called_once()
+
+
+@pytest.mark.parametrize("state", ["acknowledged", "resolved"])
+def test_default_desc_is_not_deprecated_when_v2_does_not_send_it(deprecate_mock, fetch_url_mock, state):
+    fetch_url_mock.return_value = (Response(), {"status": 202})
+
+    run_module({**V2_ARGS, "state": state, "incident_key": "incident_test_id"})
+
+    deprecate_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("args, status", [(V1_ARGS, 200), (V2_ARGS, 202)])
+def test_explicit_desc_is_not_deprecated(deprecate_mock, fetch_url_mock, args, status):
+    fetch_url_mock.return_value = (Response(), {"status": status})
+
+    run_module({**args, "state": "triggered", "desc": "Description for alert"})
+
+    deprecate_mock.assert_not_called()
